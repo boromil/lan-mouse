@@ -11,11 +11,9 @@ use lan_mouse_cli::CliError;
 #[cfg(feature = "gtk")]
 use lan_mouse_gtk::GtkError;
 use lan_mouse_ipc::{IpcError, IpcListenerCreationError};
-use std::{
-    future::Future,
-    io,
-    process::{self, Child},
-};
+#[cfg(feature = "gtk")]
+use std::process::Child;
+use std::{future::Future, io, process};
 use thiserror::Error;
 use tokio::task::LocalSet;
 
@@ -89,7 +87,9 @@ fn run() -> Result<(), LanMouseError> {
             }
             #[cfg(not(feature = "gtk"))]
             {
-                // run daemon if gtk is diabled
+                // On macOS the Swift app is the frontend; running the bare binary
+                // without a subcommand starts the daemon so the app can connect to it.
+                // On other platforms without GTK this is also the fallback.
                 match run_async(run_service(config)) {
                     Err(LanMouseError::Service(ServiceError::IpcListen(
                         IpcListenerCreationError::AlreadyRunning,
@@ -118,6 +118,7 @@ where
     Ok(runtime.block_on(LocalSet::new().run_until(f))?)
 }
 
+#[cfg(feature = "gtk")]
 fn start_service() -> Result<Child, io::Error> {
     let child = process::Command::new(std::env::current_exe()?)
         .args(std::env::args().skip(1))

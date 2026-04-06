@@ -28,7 +28,7 @@ jobs:
         sudo apt-get install libadwaita-1-dev libgtk-4-dev
     - name: Release Build
       run: |
-        cargo build --release
+        cargo build --release --features gtk
         cp target/release/lan-mouse lan-mouse-linux-x86_64
     - name: Upload build artifact
       uses: actions/upload-artifact@v6
@@ -47,7 +47,7 @@ jobs:
         sudo apt-get install libadwaita-1-dev libgtk-4-dev
     - name: Release Build
       run: |
-        cargo build --release
+        cargo build --release --features gtk
         cp target/release/lan-mouse lan-mouse-linux-arm64
     - name: Upload build artifact
       uses: actions/upload-artifact@v6
@@ -94,7 +94,7 @@ jobs:
         Move-Item "C:\Program Files\Git\notbin" "C:\Program Files\Git\bin"
     - uses: actions/checkout@v6
     - name: Release Build
-      run: cargo build --release
+      run: cargo build --release --features gtk
     - name: Create Archive
       run: |
         mkdir "lan-mouse-windows"
@@ -111,61 +111,33 @@ jobs:
     runs-on: macos-15-intel
     steps:
     - uses: actions/checkout@v6
-    - name: install dependencies
-      run: |
-        brew install --cask inkscape
-        brew install gtk4 libadwaita imagemagick librsvg
-    - name: Release Build
-      run: |
-        cargo build --release
-        cp target/release/lan-mouse lan-mouse-macos-intel
-    - name: Make icns
-      run: scripts/makeicns.sh
-    - name: Install cargo bundle
-      run: cargo install cargo-bundle
-    - name: Bundle
-      run: |
-        cargo bundle --release
-        scripts/copy-macos-dylib.sh "target/release/bundle/osx/Lan Mouse.app/Contents/MacOS/lan-mouse"
+    - name: Build app bundle
+      run: scripts/build-macos-app.sh --release
     - name: Zip bundle
       run: |
-        cd target/release/bundle/osx
+        cd target/macos-app
         zip -r "lan-mouse-macos-intel.zip" "Lan Mouse.app"
     - name: Upload build artifact
       uses: actions/upload-artifact@v6
       with:
         name: lan-mouse-macos-intel
-        path: target/release/bundle/osx/lan-mouse-macos-intel.zip
+        path: target/macos-app/lan-mouse-macos-intel.zip
 
   macos-arm64-release-build:
     runs-on: macos-15
     steps:
     - uses: actions/checkout@v6
-    - name: install dependencies
-      run: |
-        brew install --cask inkscape
-        brew install gtk4 libadwaita imagemagick librsvg
-    - name: Release Build
-      run: |
-        cargo build --release
-        cp target/release/lan-mouse lan-mouse-macos-arm64
-    - name: Make icns
-      run: scripts/makeicns.sh
-    - name: Install cargo bundle
-      run: cargo install cargo-bundle
-    - name: Bundle
-      run: |
-        cargo bundle --release
-        scripts/copy-macos-dylib.sh "target/release/bundle/osx/Lan Mouse.app/Contents/MacOS/lan-mouse"
+    - name: Build app bundle
+      run: scripts/build-macos-app.sh --release
     - name: Zip bundle
       run: |
-        cd target/release/bundle/osx
+        cd target/macos-app
         zip -r "lan-mouse-macos-arm64.zip" "Lan Mouse.app"
     - name: Upload build artifact
       uses: actions/upload-artifact@v6
       with:
         name: lan-mouse-macos-arm64
-        path: target/release/bundle/osx/lan-mouse-macos-arm64.zip
+        path: target/macos-app/lan-mouse-macos-arm64.zip
 
   release:
     name: "Release"

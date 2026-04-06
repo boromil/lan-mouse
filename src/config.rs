@@ -416,28 +416,31 @@ impl Config {
 
     /// set configured clients
     pub fn set_clients(&mut self, clients: Vec<ConfigClient>) {
-        if clients.is_empty() {
-            return;
-        }
         if self.config_toml.is_none() {
             self.config_toml = Some(Default::default());
         }
-        self.config_toml.as_mut().expect("config").clients =
-            Some(clients.into_iter().map(|c| c.into()).collect::<Vec<_>>());
+        // Use None (omits the key entirely) when the list is empty so that
+        // deleting the last client actually removes it from the TOML on disk.
+        self.config_toml.as_mut().expect("config").clients = if clients.is_empty() {
+            None
+        } else {
+            Some(clients.into_iter().map(|c| c.into()).collect())
+        };
     }
 
     /// set authorized keys
     pub fn set_authorized_keys(&mut self, fingerprints: HashMap<String, String>) {
-        if fingerprints.is_empty() {
-            return;
-        }
         if self.config_toml.is_none() {
             self.config_toml = Default::default();
         }
         self.config_toml
             .as_mut()
             .expect("config")
-            .authorized_fingerprints = Some(fingerprints);
+            .authorized_fingerprints = if fingerprints.is_empty() {
+            None
+        } else {
+            Some(fingerprints)
+        };
     }
 
     pub fn write_back(&self) -> Result<(), io::Error> {

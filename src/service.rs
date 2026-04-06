@@ -332,6 +332,10 @@ impl Service {
                 log::info!("entering client {handle} ...");
                 self.spawn_hook_command(handle);
             }
+            ICaptureEvent::ClientStateChanged(handle) => {
+                // alive or active_addr changed via Pong/disconnect — push fresh State to frontend.
+                self.broadcast_client(handle);
+            }
         }
     }
 

@@ -12,3 +12,12 @@ extfile.conf
 # flatpak files
 .flatpak-builder
 repo
+
+# Swift / SPM build artifacts
+lan-mouse-swift/.build/
+lan-mouse-swift/.swiftpm/
+lan-mouse-swift/*.xcodeproj
+lan-mouse-swift/*.xcworkspace
+
+# macOS app bundle output
+target/macos-app/

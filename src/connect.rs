@@ -98,12 +98,17 @@ pub(crate) struct LanMouseConnection {
     connecting: Rc<Mutex<HashSet<ClientHandle>>>,
     recv_rx: Receiver<(ClientHandle, ProtoEvent)>,
     recv_tx: Sender<(ClientHandle, ProtoEvent)>,
+    /// Notified whenever a client's `alive` / `active_addr` changes so the
+    /// service can push a fresh `State` event to the frontend.
+    state_change_rx: Receiver<ClientHandle>,
+    state_change_tx: Sender<ClientHandle>,
     ping_response: Rc<RefCell<HashSet<SocketAddr>>>,
 }
 
 impl LanMouseConnection {
     pub(crate) fn new(cert: Certificate, client_manager: ClientManager) -> Self {
         let (recv_tx, recv_rx) = channel();
+        let (state_change_tx, state_change_rx) = channel();
         Self {
             cert,
             client_manager,
@@ -111,12 +116,21 @@ impl LanMouseConnection {
             connecting: Default::default(),
             recv_rx,
             recv_tx,
+            state_change_rx,
+            state_change_tx,
             ping_response: Default::default(),
         }
     }
 
     pub(crate) async fn recv(&mut self) -> (ClientHandle, ProtoEvent) {
         self.recv_rx.recv().await.expect("channel closed")
+    }
+
+    /// Extract the state-change receiver so it can be owned by Capture.
+    pub(crate) fn take_state_change_rx(&mut self) -> Receiver<ClientHandle> {
+        // Replace with a dummy channel — the real receiver is moved out.
+        let (_, dummy_rx) = channel();
+        std::mem::replace(&mut self.state_change_rx, dummy_rx)
     }
 
     pub(crate) async fn send(
@@ -139,7 +153,7 @@ impl LanMouseConnection {
                     Ok(_) => {}
                     Err(e) => {
                         log::warn!("client {handle} failed to send: {e}");
-                        disconnect(&self.client_manager, handle, addr, &self.conns).await;
+                        disconnect(&self.client_manager, handle, addr, &self.conns, &self.state_change_tx).await;
                     }
                 }
                 log::trace!("{event} >->->->->- {addr}");
@@ -159,10 +173,49 @@ impl LanMouseConnection {
                 self.conns.clone(),
                 self.connecting.clone(),
                 self.recv_tx.clone(),
+                self.state_change_tx.clone(),
                 self.ping_response.clone(),
             ));
         }
         Err(LanMouseConnectionError::NotConnected)
+    }
+
+    /// Try to establish connections to all active clients that are not yet alive.
+    /// This is called periodically so the UI can show online/offline status.
+    pub(crate) fn probe_active(&self) {
+        let handles = self.client_manager.active_clients();
+        for handle in handles {
+            if self.client_manager.alive(handle) {
+                continue;
+            }
+            let handle = handle;
+            let client_manager = self.client_manager.clone();
+            let cert = self.cert.clone();
+            let conns = self.conns.clone();
+            let connecting = self.connecting.clone();
+            let recv_tx = self.recv_tx.clone();
+            let state_change_tx = self.state_change_tx.clone();
+            let ping_response = self.ping_response.clone();
+            spawn_local(async move {
+                let mut guard = connecting.lock().await;
+                if !guard.contains(&handle) {
+                    guard.insert(handle);
+                } else {
+                    return;
+                }
+                drop(guard);
+                let _ = connect_to_handle(
+                    client_manager,
+                    cert,
+                    handle,
+                    conns,
+                    connecting,
+                    recv_tx,
+                    state_change_tx,
+                    ping_response,
+                ).await;
+            });
+        }
     }
 }
 
@@ -173,6 +226,7 @@ async fn connect_to_handle(
     conns: Rc<Mutex<HashMap<SocketAddr, Arc<dyn Conn + Send + Sync>>>>,
     connecting: Rc<Mutex<HashSet<ClientHandle>>>,
     tx: Sender<(ClientHandle, ProtoEvent)>,
+    state_change_tx: Sender<ClientHandle>,
     ping_response: Rc<RefCell<HashSet<SocketAddr>>>,
 ) -> Result<(), LanMouseConnectionError> {
     log::info!("client {handle} connecting ...");
@@ -208,6 +262,7 @@ async fn connect_to_handle(
             conn,
             conns,
             tx,
+            state_change_tx,
             ping_response.clone(),
         ));
         return Ok(());
@@ -251,6 +306,7 @@ async fn receive_loop(
     conn: Arc<dyn Conn + Send + Sync>,
     conns: Rc<Mutex<HashMap<SocketAddr, Arc<dyn Conn + Send + Sync>>>>,
     tx: Sender<(ClientHandle, ProtoEvent)>,
+    state_change_tx: Sender<ClientHandle>,
     ping_response: Rc<RefCell<HashSet<SocketAddr>>>,
 ) {
     let mut buf = [0u8; MAX_EVENT_SIZE];
@@ -262,13 +318,15 @@ async fn receive_loop(
                     client_manager.set_active_addr(handle, Some(addr));
                     client_manager.set_alive(handle, b);
                     ping_response.borrow_mut().insert(addr);
+                    // Notify the service so it can push a State event to the frontend.
+                    state_change_tx.send(handle).expect("state_change channel closed");
                 }
                 event => tx.send((handle, event)).expect("channel closed"),
             }
         }
     }
     log::warn!("recv error");
-    disconnect(&client_manager, handle, addr, &conns).await;
+    disconnect(&client_manager, handle, addr, &conns, &state_change_tx).await;
 }
 
 async fn disconnect(
@@ -276,10 +334,14 @@ async fn disconnect(
     handle: ClientHandle,
     addr: SocketAddr,
     conns: &Mutex<HashMap<SocketAddr, Arc<dyn Conn + Send + Sync>>>,
+    state_change_tx: &Sender<ClientHandle>,
 ) {
     log::warn!("client ({handle}) @ {addr} connection closed");
     conns.lock().await.remove(&addr);
+    client_manager.set_alive(handle, false);
     client_manager.set_active_addr(handle, None);
     let active: Vec<SocketAddr> = conns.lock().await.keys().copied().collect();
     log::info!("active connections: {active:?}");
+    // Notify the service that this client's state changed (addr cleared).
+    state_change_tx.send(handle).expect("state_change channel closed");
 }

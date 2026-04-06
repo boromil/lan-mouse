@@ -46,9 +46,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install libx11-dev libxtst-dev libadwaita-1-dev libgtk-4-dev
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        run: brew install gtk4 libadwaita imagemagick
       - name: Install Windows Dependencies - create gtk dir
         if: runner.os == 'Windows'
         run: mkdir C:\gtk-build\gtk\x64\release
@@ -78,23 +75,54 @@ jobs:
           .venv\Scripts\activate.ps1
           py -m pip install gvsbuild
           gvsbuild build --msys-dir=C:\msys64 gtk4 libadwaita librsvg
+      # On macOS the default feature set excludes GTK (Swift app is the frontend).
+      # On Linux/Windows we add --features gtk to compile and test the GTK crate.
       - name: cargo build
-        if: matrix.job == 'build'
+        if: matrix.job == 'build' && runner.os != 'macOS'
+        run: cargo build --features gtk
+
+      - name: cargo build (macOS)
+        if: matrix.job == 'build' && runner.os == 'macOS'
         run: cargo build
 
+      - name: swift build (macOS)
+        if: matrix.job == 'build' && runner.os == 'macOS'
+        run: swift build --package-path lan-mouse-swift
+
       - name: cargo check
-        if: matrix.job == 'check'
+        if: matrix.job == 'check' && runner.os != 'macOS'
         run: cargo check --workspace --all-targets --all-features
 
+      - name: cargo check (macOS)
+        if: matrix.job == 'check' && runner.os == 'macOS'
+        run: cargo check --workspace --all-targets
+
       - name: cargo test
-        if: matrix.job == 'test'
+        if: matrix.job == 'test' && runner.os != 'macOS'
         run: cargo test --workspace --all-features
 
+      - name: cargo test (macOS)
+        if: matrix.job == 'test' && runner.os == 'macOS'
+        run: cargo test --workspace
+
+      - name: swift test (macOS)
+        if: matrix.job == 'test' && runner.os == 'macOS'
+        run: swift test --package-path lan-mouse-swift
+
       - name: cargo clippy
-        if: matrix.job == 'clippy'
+        if: matrix.job == 'clippy' && runner.os != 'macOS'
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: cargo clippy (macOS)
+        if: matrix.job == 'clippy' && runner.os == 'macOS'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - uses: clechasseur/rs-clippy-check@v4
-        if: matrix.job == 'clippy'
+        if: matrix.job == 'clippy' && runner.os != 'macOS'
         with:
           args: --workspace --all-targets --all-features
+
+      - uses: clechasseur/rs-clippy-check@v4
+        if: matrix.job == 'clippy' && runner.os == 'macOS'
+        with:
+          args: --workspace --all-targets

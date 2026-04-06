@@ -73,7 +73,6 @@ libc = "0.2.148"
 
 [features]
 default = [
-    "gtk",
     "layer_shell_capture",
     "x11_capture",
     "libei_capture",
@@ -82,6 +81,7 @@ default = [
     "rdp_emulation",
     "x11_emulation",
 ]
+# GTK frontend — enabled explicitly on Linux/Windows; not used on macOS (Swift app instead)
 gtk = ["dep:lan-mouse-gtk"]
 layer_shell_capture = ["input-capture/layer_shell"]
 x11_capture = ["input-capture/x11"]

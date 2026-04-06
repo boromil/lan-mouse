@@ -15,6 +15,7 @@ use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
 
 use crate::connect::LanMouseConnection;
+use lan_mouse_ipc::ClientHandle;
 
 pub(crate) struct Capture {
     cancellation_token: CancellationToken,
@@ -28,7 +29,7 @@ pub(crate) enum ICaptureEvent {
     CaptureBegin(CaptureHandle),
     /// capture disabled
     CaptureDisabled,
-    /// capture disabled
+    /// capture enabled
     CaptureEnabled,
     /// A (new) client was entered.
     /// In contrast to [`ICaptureEvent::CaptureBegin`] this
@@ -37,6 +38,8 @@ pub(crate) enum ICaptureEvent {
     /// either the remote client leaving its device region,
     /// a new device entering the screen or the release bind.
     ClientEntered(u64),
+    /// A client's alive / active_addr changed — service should re-broadcast its State.
+    ClientStateChanged(ClientHandle),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,11 +67,12 @@ enum CaptureRequest {
 impl Capture {
     pub(crate) fn new(
         backend: Option<input_capture::Backend>,
-        conn: LanMouseConnection,
+        mut conn: LanMouseConnection,
         release_bind: Vec<scancode::Linux>,
     ) -> Self {
         let (request_tx, request_rx) = channel();
         let (event_tx, event_rx) = channel();
+        let state_change_rx = conn.take_state_change_rx();
         let cancellation_token = CancellationToken::new();
         let capture_task = CaptureTask {
             active_client: None,
@@ -78,6 +82,7 @@ impl Capture {
             conn,
             event_tx,
             request_rx,
+            state_change_rx,
             release_bind: Rc::new(RefCell::new(release_bind)),
             state: Default::default(),
         };
@@ -159,6 +164,8 @@ struct CaptureTask {
     event_tx: Sender<ICaptureEvent>,
     release_bind: Rc<RefCell<Vec<scancode::Linux>>>,
     request_rx: Receiver<CaptureRequest>,
+    /// Receives handles of clients whose alive/addr changed (from connect.rs Pong/disconnect).
+    state_change_rx: Receiver<ClientHandle>,
     state: State,
 }
 
@@ -194,6 +201,7 @@ impl CaptureTask {
     }
 
     async fn run(mut self) {
+        let mut probe_interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             if let Err(e) = self.do_capture().await {
                 log::warn!("input capture exited: {e}");
@@ -205,6 +213,13 @@ impl CaptureTask {
                         CaptureRequest::Create(h, p, t) => self.add_capture(h, p, t),
                         CaptureRequest::Destroy(h) => self.remove_capture(h),
                         CaptureRequest::Release => { /* nothing to do */ }
+                    },
+                    handle = self.state_change_rx.recv() => {
+                        let h = handle.expect("state_change channel closed");
+                        self.event_tx.send(ICaptureEvent::ClientStateChanged(h)).expect("event channel closed");
+                    },
+                    _ = probe_interval.tick() => {
+                        self.conn.probe_active();
                     },
                     _ = self.cancellation_token.cancelled() => return,
                 }
@@ -255,6 +270,7 @@ impl CaptureTask {
         &mut self,
         capture: &mut InputCapture,
     ) -> Result<(), InputCaptureError> {
+        let mut probe_interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             tokio::select! {
                 event = capture.next() => match event {
@@ -295,6 +311,13 @@ impl CaptureTask {
                         self.remove_capture(h);
                         capture.destroy(h).await?;
                     }
+                },
+                handle = self.state_change_rx.recv() => {
+                    let h = handle.expect("state_change channel closed");
+                    self.event_tx.send(ICaptureEvent::ClientStateChanged(h)).expect("event channel closed");
+                },
+                _ = probe_interval.tick() => {
+                    self.conn.probe_active();
                 },
                 _ = self.cancellation_token.cancelled() => break,
             }
